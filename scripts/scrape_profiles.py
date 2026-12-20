@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Scrape tweets from twitterapi.io and build voice profiles."""
+"""Build voice profiles from one recent X page per configured handle.
+
+For Blipbird set PROFILE_X_PROVIDER=blipbird and BLIPBIRD_API_KEY.
+Usage is based on all returned posts before the local sample is trimmed.
+"""
 from __future__ import annotations
 
 import json
@@ -10,8 +14,6 @@ from typing import Optional
 
 import httpx
 
-TWITTER_API_KEY = os.environ.get("TWITTER_API_KEY")
-TWITTER_API_BASE = "https://api.twitterapi.io/twitter"
 PROFILES_DIR = Path(__file__).parent.parent / "data" / "profiles"
 
 TWITTER_HANDLES = {
@@ -30,22 +32,32 @@ TWITTER_HANDLES = {
 
 def fetch_tweets(handle: str, count: int = 200) -> list[dict]:
     """Fetch recent tweets for a Twitter handle."""
-    if not TWITTER_API_KEY:
-        print("Error: TWITTER_API_KEY not set")
-        sys.exit(1)
+    provider = os.getenv("PROFILE_X_PROVIDER", "twitterapi")
+    if provider == "blipbird":
+        origin, key_name = "https://api.blipbird.com", "BLIPBIRD_API_KEY"
+        params = {"userName": handle}
+    elif provider == "twitterapi":
+        origin, key_name = "https://api.twitterapi.io", "TWITTER_API_KEY"
+        params = {"userName": handle, "count": count}
+    else:
+        sys.exit("PROFILE_X_PROVIDER must be twitterapi or blipbird")
 
-    headers = {"X-API-Key": TWITTER_API_KEY}
+    key = os.getenv(key_name, "").strip()
+    if not key:
+        sys.exit(f"Error: {key_name} not set")
 
     try:
         resp = httpx.get(
-            f"{TWITTER_API_BASE}/user/last_tweets",
-            params={"userName": handle, "count": count},
-            headers=headers,
+            f"{origin}/twitter/user/last_tweets",
+            params=params,
+            headers={"X-API-Key": key},
+            follow_redirects=False,
             timeout=30,
         )
         resp.raise_for_status()
         data = resp.json()
-        return data.get("data", {}).get("tweets", [])
+        tweets = (data.get("data") or {}).get("tweets") or []
+        return tweets[:count] if provider == "blipbird" else tweets
     except httpx.HTTPError as e:
         print(f"Error fetching tweets for @{handle}: {e}")
         return []
